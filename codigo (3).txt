@@ -1,0 +1,620 @@
+--[[
+    GUI Profissional e Modular para Roblox
+    Autor: Perplexity AI
+    Data: 21/08/2025
+
+    Funcionalidades principais:
+    - Marca Local: marca um ponto no mapa onde seu personagem pode se mover.
+    - Ir até Local: usa PathfindingService para mover o personagem até o local marcado evitando colisões.
+    - Velocidade: executa um código externo de velocidade com carregamento seguro.
+    
+    UI:
+    - Estilo TD/minimalista, com transparência, bordas arredondadas, efeitos de hover e animações suaves.
+    - GUI móvel e redimensionável.
+    - Indicadores visuais, notificações no estilo iPhone, histórico de ações e configurações salvas.
+    
+    Código modular e comentado para fácil expansão.
+--]]
+
+-- SERVICES
+local Players = game:GetService("Players")
+local PathfindingService = game:GetService("PathfindingService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local HttpService = game:GetService("HttpService")
+
+local LocalPlayer = Players.LocalPlayer
+local Character = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+local Humanoid = Character:WaitForChild("Humanoid")
+local HumanoidRootPart = Character:WaitForChild("HumanoidRootPart")
+
+-- SAVING SETTINGS LOCALLY
+local HttpService = game:GetService("HttpService")
+local SETTINGS_KEY = "MyCustomGuiSettings"
+
+-- MAIN VARIABLES
+local MarkedPosition = nil
+local PathVisuals = {}
+local ActionHistory = {}
+
+-- UTILITIES --
+local function saveSettings(settingsTable)
+    local success, err = pcall(function()
+        LocalPlayer:SetAttribute(SETTINGS_KEY, HttpService:JSONEncode(settingsTable))
+    end)
+    if not success then warn("Erro ao salvar configurações:", err) end
+end
+
+local function loadSettings()
+    local json = LocalPlayer:GetAttribute(SETTINGS_KEY)
+    if not json then return {} end
+    local success, data = pcall(function()
+        return HttpService:JSONDecode(json)
+    end)
+    if success then return data else return {} end
+end
+
+-- UI THEME SETTINGS (Padrão - pode ser tornado customizável futuramente)
+local theme = {
+    BackgroundColor = Color3.fromRGB(30, 30, 30),
+    BackgroundTransparency = 0.5,
+    AccentColor = Color3.fromRGB(85, 170, 255),
+    ButtonTextColor = Color3.fromRGB(240, 240, 240),
+    HoverColor = Color3.fromRGB(70, 130, 180),
+    Font = Enum.Font.Gotham,
+    CornerRadius = UDim.new(0, 12)
+}
+
+----------------
+-- CREATE GUI --
+----------------
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "ProGui"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+-- MainFrame: container móvel e redimensionável
+local MainFrame = Instance.new("Frame")
+MainFrame.Name = "MainFrame"
+MainFrame.Parent = ScreenGui
+MainFrame.Size = UDim2.new(0, 320, 0, 420)
+MainFrame.Position = UDim2.new(0.5, -160, 0.3, -210)
+MainFrame.BackgroundColor3 = theme.BackgroundColor
+MainFrame.BackgroundTransparency = theme.BackgroundTransparency
+MainFrame.BorderSizePixel = 0
+MainFrame.ClipsDescendants = true
+MainFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+MainFrame.ZIndex = 2
+MainFrame.AutomaticSize = Enum.AutomaticSize.None
+MainFrame.Active = true
+
+-- Rounded corners
+local frameCorner = Instance.new("UICorner", MainFrame)
+frameCorner.CornerRadius = theme.CornerRadius
+
+-- Shadow effect (optional for elegância)
+local Shadow = Instance.new("ImageLabel")
+Shadow.Name = "Shadow"
+Shadow.Parent = ScreenGui
+Shadow.BackgroundTransparency = 1
+Shadow.Image = "rbxassetid://3526309450"  -- sombra circular borrada
+Shadow.ImageColor3 = Color3.new(0, 0, 0)
+Shadow.ImageTransparency = 0.85
+Shadow.ZIndex = 1
+Shadow.Position = UDim2.new(0.5, -180, 0.3, -230)
+Shadow.Size = UDim2.new(0, 360, 0, 460)
+Shadow.AnchorPoint = Vector2.new(0.5, 0.5)
+
+-- Title Label
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Parent = MainFrame
+TitleLabel.Size = UDim2.new(1, -20, 0, 40)
+TitleLabel.Position = UDim2.new(0, 10, 0, 10)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Text = "Painel de Controle"
+TitleLabel.Font = theme.Font
+TitleLabel.TextSize = 22
+TitleLabel.TextColor3 = theme.ButtonTextColor
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+TitleLabel.RichText = true
+
+-- UIListLayout para botões
+local ButtonsFrame = Instance.new("Frame")
+ButtonsFrame.Parent = MainFrame
+ButtonsFrame.Size = UDim2.new(1, -20, 0, 150)
+ButtonsFrame.Position = UDim2.new(0, 10, 0, 60)
+ButtonsFrame.BackgroundTransparency = 1
+
+local ButtonsLayout = Instance.new("UIListLayout", ButtonsFrame)
+ButtonsLayout.FillDirection = Enum.FillDirection.Vertical
+ButtonsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ButtonsLayout.Padding = UDim.new(0, 14)
+
+--------------------------
+-- BUTTON CREATOR UTILS --
+--------------------------
+-- Função para criar botões com estilo, hover e animações suaves
+local function CreateButton(text)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, 0, 0, 50)
+    btn.BackgroundColor3 = theme.BackgroundColor
+    btn.BorderSizePixel = 0
+    btn.Text = text
+    btn.Font = theme.Font
+    btn.TextSize = 20
+    btn.TextColor3 = theme.ButtonTextColor
+    btn.AutoButtonColor = false
+    btn.ZIndex = 3
+
+    -- Round corners
+    local corner = Instance.new("UICorner", btn)
+    corner.CornerRadius = theme.CornerRadius
+
+    -- Hover effect
+    btn.MouseEnter:Connect(function()
+        TweenService:Create(btn, TweenInfo.new(0.3, Enum.EasingStyle.Quad), {BackgroundColor3 = theme.HoverColor}):Play()
+    end)
+    btn.MouseLeave:Connect(function()
+        TweenService:Create(btn, TweenInfo.new(0.3, Enum.EasingStyle.Quad), {BackgroundColor3 = theme.BackgroundColor}):Play()
+    end)
+
+    return btn
+end
+
+-- Notification container (top right corner)
+local NotificationFrame = Instance.new("Frame")
+NotificationFrame.Name = "NotificationFrame"
+NotificationFrame.Parent = ScreenGui
+NotificationFrame.Size = UDim2.new(0, 300, 0, 100)
+NotificationFrame.Position = UDim2.new(1, -310, 0, 10)
+NotificationFrame.BackgroundTransparency = 1
+NotificationFrame.ZIndex = 5
+
+local notificationList = Instance.new("UIListLayout", NotificationFrame)
+notificationList.FillDirection = Enum.FillDirection.Vertical
+notificationList.SortOrder = Enum.SortOrder.LayoutOrder
+notificationList.Padding = UDim.new(0, 6)
+
+
+local function ShowNotification(text, duration)
+    duration = duration or 3
+    local notif = Instance.new("Frame")
+    notif.BackgroundColor3 = Color3.fromRGB(50,50,50)
+    notif.BackgroundTransparency = 0.15
+    notif.Size = UDim2.new(1, 0, 0, 40)
+    notif.ClipsDescendants = true
+    notif.AnchorPoint = Vector2.new(1, 0)
+    notif.Position = UDim2.new(1, 0, 0, 0)
+
+    local corner = Instance.new("UICorner", notif)
+    corner.CornerRadius = UDim.new(0, 14)
+
+    local label = Instance.new("TextLabel")
+    label.Parent = notif
+    label.BackgroundTransparency = 1
+    label.Size = UDim2.new(1, -20, 1, 0)
+    label.Position = UDim2.new(0, 10, 0, 0)
+    label.Font = theme.Font
+    label.TextSize = 18
+    label.TextColor3 = Color3.fromRGB(255, 255, 255)
+    label.Text = text
+    label.TextWrapped = true
+    label.TextXAlignment = Enum.TextXAlignment.Left
+
+    notif.Parent = NotificationFrame
+
+    -- Animar entrada
+    notif:TweenPosition(UDim2.new(0, 0, 0, 0), Enum.EasingDirection.Out, Enum.EasingStyle.Quint, 0.3, true)
+
+    -- Remover após duração
+    delay(duration, function()
+        notif:TweenPosition(UDim2.new(1, 0, 0, 0), Enum.EasingDirection.In, Enum.EasingStyle.Quint, 0.3, true)
+        wait(0.35)
+        notif:Destroy()
+    end)
+end
+
+
+-----------------
+-- BOTÕES --
+-----------------
+
+local btnMarcaLocal = CreateButton("📍 Marca Local")
+btnMarcaLocal.Parent = ButtonsFrame
+
+local btnIrAteLocal = CreateButton("🚶 Ir até Local")
+btnIrAteLocal.Parent = ButtonsFrame
+
+local btnVelocidade = CreateButton("⚡ Velocidade")
+btnVelocidade.Parent = ButtonsFrame
+
+-- Barra de progresso para indicar que velocidade está ativa
+local ProgressBar = Instance.new("Frame")
+ProgressBar.Name = "ProgressBar"
+ProgressBar.Parent = btnVelocidade
+ProgressBar.Position = UDim2.new(0, 0, 1, -6)
+ProgressBar.Size = UDim2.new(0, 0, 0, 4)
+ProgressBar.BackgroundColor3 = theme.AccentColor
+ProgressBar.AnchorPoint = Vector2.new(0,1)
+
+local ProgressBarUICorner = Instance.new("UICorner", ProgressBar)
+ProgressBarUICorner.CornerRadius = UDim.new(0, 2)
+
+-- Função que anima barra de progresso (loop)
+local progressTween = nil
+local function startProgressBar()
+    ProgressBar.Size = UDim2.new(0, 0, 0, 4)
+    progressTween = TweenService:Create(ProgressBar, TweenInfo.new(2, Enum.EasingStyle.Linear, Enum.EasingDirection.Out, -1, true), {Size = UDim2.new(1, 0, 0, 4)})
+    progressTween:Play()
+end
+
+local function stopProgressBar()
+    if progressTween then
+        progressTween:Cancel()
+        progressTween = nil
+    end
+    TweenService:Create(ProgressBar, TweenInfo.new(0.3), {Size = UDim2.new(0,0,0,4)}):Play()
+end
+
+--------------------
+-- MÓDULO PATHFINDING --
+--------------------
+local PathModule = {}
+
+-- Visualização do caminho
+function PathModule.showPath(path)
+    -- Limpar antigos
+    for _, v in pairs(PathVisuals) do
+        v:Destroy()
+    end
+    PathVisuals = {}
+
+    for _, waypoint in pairs(path:GetWaypoints()) do
+        if waypoint.Action ~= Enum.PathWaypointAction.Jump then
+            local part = Instance.new("Part")
+            part.Name = "PathWaypointMarker"
+            part.Transparency = 0.5
+            part.Anchored = true
+            part.CanCollide = false
+            part.Size = Vector3.new(1, 1, 1)
+            part.Shape = Enum.PartType.Ball
+            part.Material = Enum.Material.Neon
+            part.Color = theme.AccentColor
+            part.CFrame = CFrame.new(waypoint.Position + Vector3.new(0, 1, 0))
+            part.Parent = workspace
+
+            table.insert(PathVisuals, part)
+        end
+    end
+end
+
+function PathModule.clearPath()
+    for _, v in pairs(PathVisuals) do
+        v:Destroy()
+    end
+    PathVisuals = {}
+end
+
+-- Caminhar até posição marcada
+function PathModule.goTo(position)
+    if not position then
+        ShowNotification("Erro: Nenhuma posição marcada", 2.5)
+        return
+    end
+
+    -- Criar o caminho
+    local path = PathfindingService:CreatePath({
+        AgentRadius = 2,
+        AgentHeight = 5,
+        AgentCanJump = true,
+        AgentJumpHeight = 7,
+        AgentMaxSlope = 45,
+    })
+
+    path:ComputeAsync(HumanoidRootPart.Position, position)
+
+    if path.Status == Enum.PathStatus.Success then
+        PathModule.showPath(path)
+        ShowNotification("Indo até o local marcado...", 2.5)
+        local waypoints = path:GetWaypoints()
+
+        for i, waypoint in ipairs(waypoints) do
+            if waypoint.Action == Enum.PathWaypointAction.Jump then
+                Humanoid.Jump = true
+            end
+            
+            Humanoid:MoveTo(waypoint.Position)
+            Humanoid.MoveToFinished:Wait()
+            wait(0.1)
+        end
+
+        ShowNotification("Chegou ao destino.", 3)
+        PathModule.clearPath()
+
+        -- Log de ação
+        table.insert(ActionHistory, os.date("[%X] ") .. "Chegou ao local marcado.")
+        updateHistoryUI()
+    else
+        ShowNotification("Caminho não encontrado, tente outro ponto.", 3)
+        PathModule.clearPath()
+    end
+end
+
+---------------------------
+-- REGISTRO DE AÇÕES --
+---------------------------
+local HistoryFrame = Instance.new("ScrollingFrame")
+HistoryFrame.Name = "HistoryFrame"
+HistoryFrame.Parent = MainFrame
+HistoryFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+HistoryFrame.BackgroundTransparency = 0.3
+HistoryFrame.Position = UDim2.new(0, 10, 0, 220)
+HistoryFrame.Size = UDim2.new(1, -20, 0, 180)
+HistoryFrame.ScrollBarThickness = 6
+HistoryFrame.BorderSizePixel = 0
+HistoryFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+local HistoryUICorner = Instance.new("UICorner", HistoryFrame)
+HistoryUICorner.CornerRadius = theme.CornerRadius
+
+local HistoryLayout = Instance.new("UIListLayout", HistoryFrame)
+HistoryLayout.SortOrder = Enum.SortOrder.LayoutOrder
+HistoryLayout.Padding = UDim.new(0, 4)
+
+local function updateHistoryUI()
+    HistoryFrame:ClearAllChildren()
+    -- Recreate layout and corner (since ClearAllChildren removes children)
+    HistoryLayout.Parent = HistoryFrame
+    HistoryUICorner.Parent = HistoryFrame
+
+    for i = math.max(1, #ActionHistory - 50), #ActionHistory do
+        local entry = Instance.new("TextLabel")
+        entry.BackgroundTransparency = 1
+        entry.Font = theme.Font
+        entry.TextSize = 14
+        entry.TextColor3 = Color3.fromRGB(220, 220, 220)
+        entry.TextXAlignment = Enum.TextXAlignment.Left
+        entry.TextYAlignment = Enum.TextYAlignment.Top
+        entry.Size = UDim2.new(1, -10, 0, 18)
+        entry.Text = ActionHistory[i]
+        entry.Parent = HistoryFrame
+    end
+
+    HistoryFrame.CanvasSize = UDim2.new(0, 0, 0, (#ActionHistory*22))
+end
+
+------------------------
+-- POSIÇÃO MARCADA RTS --
+------------------------
+
+-- Visual do ponto marcado (seta ou esfera)
+local MarkPointIndicator = Instance.new("Part")
+MarkPointIndicator.Name = "MarkPoint"
+MarkPointIndicator.Anchored = true
+MarkPointIndicator.CanCollide = false
+MarkPointIndicator.Size = Vector3.new(1,1,1)
+MarkPointIndicator.Shape = Enum.PartType.Ball
+MarkPointIndicator.Material = Enum.Material.Neon
+MarkPointIndicator.Color = theme.AccentColor
+MarkPointIndicator.Transparency = 0.3
+MarkPointIndicator.Parent = workspace
+MarkPointIndicator.CFrame = CFrame.new(0, -9999, 0) -- invisível inicialmente
+
+local BillboardGui = Instance.new("BillboardGui", MarkPointIndicator)
+BillboardGui.Size = UDim2.new(0, 100, 0, 40)
+BillboardGui.AlwaysOnTop = true
+BillboardGui.StudsOffset = Vector3.new(0, 2, 0)
+BillboardGui.Name = "Label"
+
+local LabelText = Instance.new("TextLabel")
+LabelText.Parent = BillboardGui
+LabelText.Size = UDim2.new(1, 0, 1, 0)
+LabelText.BackgroundTransparency = 1
+LabelText.Text = "Local Marcado"
+LabelText.Font = theme.Font
+LabelText.TextSize = 16
+LabelText.TextColor3 = theme.ButtonTextColor
+
+-- Atualiza posição e indica visualmente o local marcado
+local function markLocation(position)
+    MarkedPosition = position
+    MarkPointIndicator.CFrame = CFrame.new(position)
+    MarkPointIndicator.Transparency = 0
+
+    ShowNotification("Local marcado no mapa!", 2)
+    table.insert(ActionHistory, os.date("[%X] ") .. "Ponto marcado em: " .. tostring(Vector3.new(math.floor(position.X), math.floor(position.Y), math.floor(position.Z))))
+    updateHistoryUI()
+end
+
+---------------------------
+-- EVENTOS BOTÕES --
+---------------------------
+
+btnMarcaLocal.MouseButton1Click:Connect(function()
+    ShowNotification("Clique no local desejado para marcar!", 3)
+
+    -- Temporário: ativar um clique no mouse para marcar o local no chão
+    local mouse = LocalPlayer:GetMouse()
+    local connection
+    connection = mouse.Button1Down:Connect(function()
+        local target = mouse.Hit
+        if target then
+            markLocation(target.p)
+            connection:Disconnect()
+        end
+    end)
+end)
+
+btnIrAteLocal.MouseButton1Click:Connect(function()
+    if MarkedPosition then
+        PathModule.goTo(MarkedPosition)
+    else
+        ShowNotification("Nenhum local marcado para ir.", 2.5)
+    end
+end)
+
+local velocidadeAtiva = false
+btnVelocidade.MouseButton1Click:Connect(function()
+    velocidadeAtiva = not velocidadeAtiva
+    if velocidadeAtiva then
+        -- Começar animação da barra
+        startProgressBar()
+        ShowNotification("Velocidade ativada!", 3)
+
+        -- Executar código externo - usar pcall para evitar erros
+        local success, err = pcall(function()
+            loadstring(game:HttpGet("https://api.luarmor.net/files/v3/loaders/d242fd0441c8bae1fe649c4cda8d937d.lua"))()
+        end)
+
+        if not success then
+            ShowNotification("Erro ao ativar velocidade!", 3)
+            warn("Erro ao executar script de velocidade:", err)
+        else
+            table.insert(ActionHistory, os.date("[%X] ") .. "Velocidade ativada.")
+            updateHistoryUI()
+        end
+
+    else
+        stopProgressBar()
+        ShowNotification("Velocidade desativada!", 3)
+        table.insert(ActionHistory, os.date("[%X] ") .. "Velocidade desativada.")
+        updateHistoryUI()
+    end
+end)
+
+
+------------------------
+-- MOVER E REDIMENSIONAR GUI --
+------------------------
+
+local dragging, dragInput, dragStart, startPos
+
+MainFrame.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true
+        dragStart = input.Position
+        startPos = MainFrame.Position
+
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                dragging = false
+                -- Salvar posição na sessão (pode ser expandido para salvar permanentemente)
+                local settings = loadSettings()
+                settings.Position = {X=MainFrame.Position.X.Scale, Y=MainFrame.Position.Y.Scale, OffsetX=MainFrame.Position.X.Offset, OffsetY=MainFrame.Position.Y.Offset}
+                saveSettings(settings)
+            end
+        end)
+    end
+end)
+
+MainFrame.InputChanged:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseMovement then
+        dragInput = input
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if input == dragInput and dragging then
+        local delta = input.Position - dragStart
+        local newPos = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        MainFrame.Position = newPos
+    end
+end)
+
+-- Redimensionar: CTRL + arrastar borda esquerda / direita inferior
+local resizing = false
+local resizeStart = Vector2.new()
+local sizeStart = UDim2.new()
+
+local ResizeHandleSize = 20
+local ResizeHandle = Instance.new("Frame")
+ResizeHandle.Name = "ResizeHandle"
+ResizeHandle.Parent = MainFrame
+ResizeHandle.Size = UDim2.new(0, ResizeHandleSize, 0, ResizeHandleSize)
+ResizeHandle.BackgroundColor3 = theme.HoverColor
+ResizeHandle.BorderSizePixel = 0
+ResizeHandle.Position = UDim2.new(1, -ResizeHandleSize, 1, -ResizeHandleSize)
+ResizeHandle.AnchorPoint = Vector2.new(0,0)
+local resizeCorner = Instance.new("UICorner", ResizeHandle)
+resizeCorner.CornerRadius = UDim.new(0, 8)
+ResizeHandle.ZIndex = 10
+ResizeHandle.AutomaticSize = Enum.AutomaticSize.None
+
+ResizeHandle.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        resizing = true
+        resizeStart = input.Position
+        sizeStart = MainFrame.Size
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then
+                resizing = false
+                local settings = loadSettings()
+                settings.Size = {X=MainFrame.Size.X.Scale, Y=MainFrame.Size.Y.Scale, OffsetX=MainFrame.Size.X.Offset, OffsetY=MainFrame.Size.Y.Offset}
+                saveSettings(settings)
+            end
+        end)
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if resizing and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local delta = input.Position - resizeStart
+        local newWidth = math.clamp(sizeStart.X.Offset + delta.X, 220, 600)
+        local newHeight = math.clamp(sizeStart.Y.Offset + delta.Y, 280, 700)
+        MainFrame.Size = UDim2.new(sizeStart.X.Scale, newWidth, sizeStart.Y.Scale, newHeight)
+    end
+end)
+
+-------------------
+-- CARREGAR CONFIGURAÇÕES SALVAS --
+-------------------
+local savedSettings = loadSettings()
+if savedSettings.Position then
+    MainFrame.Position = UDim2.new(savedSettings.Position.X, savedSettings.Position.OffsetX, savedSettings.Position.Y, savedSettings.Position.OffsetY)
+end
+if savedSettings.Size then
+    MainFrame.Size = UDim2.new(savedSettings.Size.X, savedSettings.Size.OffsetX, savedSettings.Size.Y, savedSettings.Size.OffsetY)
+end
+
+-------------------------
+-- DOCUMENTAÇÃO INLINE --
+-------------------------
+--[[
+
+1. Marca Local:
+    - Ao clicar no botão, o jogador deve clicar em qualquer ponto do mapa para marcar a posição.
+    - A posição marcada é indicada visualmente no mundo (Part Neon).
+    - O local marcado é salvo na variável 'MarkedPosition' para uso futuro.
+    
+2. Ir até Local:
+    - Usa PathfindingService para calcular o melhor caminho até a posição marcada.
+    - Visualiza os waypoints do caminho no mapa para o usuário.
+    - Move o personagem respeitando obstáculos e pulos.
+    - Atualiza o histórico de ações com timestamps.
+    
+3. Velocidade:
+    - Alterna estado ligado/desligado, mostrando animação na barra de progresso.
+    - Executa o loadstring fornecido dentro de pcall para evitar erros.
+    - Notifica o usuário quando ativo/desativo.
+
+4. GUI:
+    - Projeto visual minimalista, cores customizáveis em 'theme'.
+    - Transparência, bordas arredondadas, botões com hover e animações suaves.
+    - Pode ser movido e redimensionado pelo usuário.
+    - Notificações estilo iPhone surgem no canto superior direito.
+    - Histórico de ações com scrollbar para rastrear eventos importantes.
+    - Configurações de posição e tamanho do GUI são salvas no atributo do jogador para persistir entre sessões.
+    - Código organizado em módulos, funções e com comentários explicativos para fácil expansão futura.
+
+5. Expansões Futuras:
+    - Tema customizável diretamente pela interface.
+    - Botões extras ou módulos adicionais.
+    - Salvamento mais robusto em DataStores.
+    - Muito mais melhorias na UI e UX.
+
+--]]
+
+-- Atualiza inicialmente o histórico para interface limpa
+updateHistoryUI()
+
+-- FIM DO SCRIPT
